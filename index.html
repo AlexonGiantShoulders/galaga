@@ -1,0 +1,196 @@
+<!DOCTYPE>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GALAGA</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center;
+      overflow: hidden; background: #05051a;
+      font-family: "Courier New", monospace; color: #fff;
+    }
+    canvas {
+      width: min(100vw, calc(100vh * 0.7)); height: min(100vh, calc(100vw / 0.7));
+      max-width: 700px; max-height: 1000px; image-rendering: pixelated;
+      background: #02020d; border: 2px solid #24244a; box-shadow: 0 0 30px #202080;
+      touch-action: none;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game" width="700" height="1000" aria-label="Galaga-style arcade game"></canvas>
+  <script>
+    (() => {
+      const canvas = document.getElementById('game');
+      const ctx = canvas.getContext('2d');
+      const W = canvas.width, H = canvas.height;
+      const keys = {};
+      let state = 'title', score = 0, lives = 3, wave = 1, frame = 0;
+      let stars = [], bullets = [], enemyBullets = [], enemies = [], particles = [], powerups = [];
+      let player = { x: W / 2, y: H - 95, w: 46, h: 52, speed: 7, invulnerable: 0, rapid: 0 };
+      let shootCooldown = 0;
+
+      for (let i = 0; i < 130; i++) stars.push({ x: Math.random()*W, y: Math.random()*H, s: Math.random()*2+0.5, a: Math.random() });
+
+      function resetGame() {
+        score = 0; lives = 3; wave = 1; bullets = []; enemyBullets = []; particles = []; powerups = [];
+        player.x = W/2; player.invulnerable = 120; player.rapid = 0;
+        spawnWave(); state = 'playing';
+      }
+
+      function spawnWave() {
+        enemies = [];
+        for (let row = 0; row < 5; row++) {
+          for (let col = 0; col < 8; col++) {
+            enemies.push({
+              x: 130 + col * 64, y: 120 + row * 62,
+              baseX: 130 + col * 64, baseY: 120 + row * 62,
+              w: 42, h: 42, row, alive: true, phase: col * 0.45 + row,
+              shoot: Math.random() * 150
+            });
+          }
+        }
+      }
+
+      function rects(a, b) { return a.x-a.w/2 < b.x+b.w/2 && a.x+a.w/2 > b.x-b.w/2 && a.y-a.h/2 < b.y+b.h/2 && a.y+a.h/2 > b.y-b.h/2; }
+
+      function burst(x, y, color, count=18) {
+        for (let i=0;i<count;i++) particles.push({ x,y,vx:(Math.random()-0.5)*8,vy:(Math.random()-0.5)*8,life:30+Math.random()*25,color });
+      }
+
+      function update() {
+        frame++;
+        for (const s of stars) { s.y += s.s; if (s.y > H) { s.y = 0; s.x = Math.random()*W; } }
+
+        if (state !== 'playing') {
+          if ((keys.Space || keys.Enter) && state !== 'gameover') resetGame();
+          return;
+        }
+
+        if (keys.ArrowLeft || keys.KeyA) player.x -= player.speed;
+        if (keys.ArrowRight || keys.KeyD) player.x += player.speed;
+        player.x = Math.max(player.w/2+10, Math.min(W-player.w/2-10, player.x));
+        if (player.invulnerable > 0) player.invulnerable--;
+        if (player.rapid > 0) player.rapid--;
+
+        shootCooldown--;
+        if ((keys.Space || keys.KeyZ) && shootCooldown <= 0) {
+          bullets.push({ x: player.x-9, y: player.y-28, w: 6, h: 20, vy: -13 });
+          bullets.push({ x: player.x+9, y: player.y-28, w: 6, h: 20, vy: -13 });
+          shootCooldown = player.rapid > 0 ? 5 : 13;
+        }
+
+        for (const b of bullets) b.y += b.vy;
+        bullets = bullets.filter(b => b.y > -30);
+
+        const drift = Math.sin(frame * 0.018) * 58;
+        let living = 0;
+        for (const e of enemies) {
+          if (!e.alive) continue;
+          living++;
+          e.x = e.baseX + drift + Math.sin(frame*0.04+e.phase)*12;
+          e.y = e.baseY + Math.sin(frame*0.025+e.phase)*8;
+          e.shoot--;
+          if (e.shoot <= 0 && Math.random() < 0.08 + wave*0.006) {
+            const dx = player.x-e.x, dy = player.y-e.y, mag = Math.hypot(dx,dy);
+            enemyBullets.push({ x:e.x, y:e.y+18, w:8,h:18,vx:dx/mag*3,vy:dy/mag*3 });
+            e.shoot = 70+Math.random()*140;
+          }
+          for (const b of bullets) {
+            if (b.used || !rects(e,b)) continue;
+            e.alive=false; b.used=true; score += (4-e.row)*25;
+            burst(e.x,e.y,e.row===0?'#ff54d8':e.row<3?'#5fffe5':'#ffe66d');
+            if (Math.random() < 0.06) powerups.push({x:e.x,y:e.y,w:24,h:24,vy:2,type:Math.random()<0.5?'rapid':'life'});
+          }
+        }
+        bullets = bullets.filter(b => !b.used);
+
+        for (const b of enemyBullets) { b.x += b.vx; b.y += b.vy; }
+        enemyBullets = enemyBullets.filter(b => b.y < H+30 && b.x>-30 && b.x<W+30);
+        for (const b of enemyBullets) {
+          if (player.invulnerable<=0 && rects(player,b)) {
+            b.hit=true; lives--; player.invulnerable=150;
+            burst(player.x,player.y,'#66aaff',28);
+            if (lives<=0) state='gameover';
+          }
+        }
+        enemyBullets = enemyBullets.filter(b => !b.hit);
+
+        for (const p of powerups) { p.y += p.vy; if(rects(player,p)){ p.used=true; if(p.type==='rapid') player.rapid=600; else lives=Math.min(lives+1,5); burst(p.x,p.y,'#fff',12); } }
+        powerups = powerups.filter(p => !p.used && p.y<H+30);
+
+        for (const p of particles) { p.x+=p.vx;p.y+=p.vy;p.vx*=0.98;p.vy*=0.98;p.life--; }
+        particles=particles.filter(p=>p.life>0);
+
+        if (living===0) { wave++; spawnWave(); score+=500; player.rapid=Math.max(player.rapid,240); }
+      }
+
+      function poly(points, color) { ctx.fillStyle=color; ctx.beginPath(); ctx.moveTo(points[0][0],points[0][1]); for(let i=1;i<points.length;i++)ctx.lineTo(points[i][0],points[i][1]); ctx.closePath();ctx.fill(); }
+
+      function drawPlayer() {
+        if (player.invulnerable>0 && Math.floor(frame/5)%2===0) return;
+        ctx.save(); ctx.translate(player.x,player.y);
+        ctx.shadowBlur=14;ctx.shadowColor='#55bbff';
+        poly([[-23,22],[23,22],[15,8],[8,-18],[0,-28],[-8,-18],[-15,8]],'#5bc9ff');
+        poly([[-12,8],[12,8],[7,-10],[0,-22],[-7,-10]],'#eefcff');
+        ctx.fillStyle='#ff5864'; ctx.fillRect(-4,5,8,10);
+        ctx.fillStyle='#ff9d33'; ctx.fillRect(-9,24,18,8+Math.random()*8);
+        ctx.restore();
+      }
+
+      function drawEnemy(e) {
+        ctx.save();ctx.translate(e.x,e.y);ctx.shadowBlur=10;
+        const color=e.row===0?'#ff54d8':e.row<3?'#66f5d5':'#ffe66d';ctx.shadowColor=color;ctx.fillStyle=color;
+        ctx.fillRect(-15,-13,30,20);ctx.fillRect(-21,-5,42,13);ctx.fillRect(-9,-19,18,8);
+        ctx.fillStyle='#09091b';ctx.fillRect(-10,-8,5,5);ctx.fillRect(5,-8,5,5);
+        ctx.fillStyle='#fff';ctx.fillRect(-18,13,8,6);ctx.fillRect(10,13,8,6);ctx.restore();
+      }
+
+      function draw() {
+        ctx.fillStyle='#02020d';ctx.fillRect(0,0,W,H);
+        for(const s of stars){ctx.globalAlpha=0.35+s.a*0.65;ctx.fillStyle='#b8c8ff';ctx.fillRect(s.x,s.y,s.s,s.s);}ctx.globalAlpha=1;
+
+        ctx.textAlign='left';ctx.textBaseline='top';ctx.font='bold 26px monospace';ctx.fillStyle='#fff';
+        ctx.fillText('SCORE',30,20);ctx.fillStyle='#ffe66d';ctx.fillText(String(score).padStart(6,'0'),30,48);
+        ctx.textAlign='right';ctx.fillStyle='#fff';ctx.fillText('WAVE '+String(wave).padStart(2,'0'),W-30,20);
+        ctx.fillStyle='#5bc9ff';ctx.fillText('LIVES',W-30,48);for(let i=0;i<lives;i++){ctx.beginPath();ctx.moveTo(W-55-i*32,93);ctx.lineTo(W-43-i*32,67);ctx.lineTo(W-31-i*32,93);ctx.fill();}
+
+        for(const e of enemies) if(e.alive) drawEnemy(e);
+        ctx.fillStyle='#fff78a';ctx.shadowBlur=12;ctx.shadowColor='#fff';
+        for(const b of bullets)ctx.fillRect(b.x-b.w/2,b.y-b.h/2,b.w,b.h);
+        ctx.fillStyle='#ff5e7e';ctx.shadowColor='#ff5e7e';for(const b of enemyBullets)ctx.fillRect(b.x-b.w/2,b.y-b.h/2,b.w,b.h);ctx.shadowBlur=0;
+        for(const p of powerups){ctx.fillStyle=p.type==='rapid'?'#f6ff64':'#ff6fcf';ctx.fillRect(p.x-12,p.y-12,24,24);ctx.fillStyle='#080818';ctx.font='bold 15px monospace';ctx.textAlign='center';ctx.fillText(p.type==='rapid'?'R':'+',p.x,p.y+5);}
+        for(const p of particles){ctx.globalAlpha=Math.min(1,p.life/20);ctx.fillStyle=p.color;ctx.fillRect(p.x,p.y,4,4);}ctx.globalAlpha=1;
+        if(state==='playing') drawPlayer();
+
+        if(state==='title'||state==='gameover'){
+          ctx.fillStyle='rgba(2,2,13,.82)';ctx.fillRect(0,0,W,H);
+          ctx.textAlign='center';ctx.fillStyle='#66aaff';ctx.shadowBlur=18;ctx.shadowColor='#66aaff';ctx.font='bold 82px monospace';ctx.fillText('GALAGA',W/2,370);
+          ctx.shadowBlur=0;
+          ctx.fillStyle='#fff';ctx.font='bold 24px monospace';ctx.fillText(state==='gameover'?'GAME OVER':'ARCADE DEFENSE',W/2,430);
+          if(state==='gameover'){ctx.fillStyle='#ffe66d';ctx.fillText('FINAL SCORE '+String(score).padStart(6,'0'),W/2,485);}
+          ctx.fillStyle='#66f5d5';ctx.font='18px monospace';ctx.fillText('Move: A/D or ←/→',W/2,610);ctx.fillText('Fire: Space or Z',W/2,642);
+          ctx.fillStyle='#fff';ctx.font='bold 22px monospace';ctx.fillText('PRESS ENTER OR SPACE',W/2,760);
+          ctx.fillStyle='#7777a8';ctx.font='16px monospace';ctx.fillText('GALAGA-STYLE FAN GAME',W/2,930);
+        }
+      }
+
+      function loop(){ update(); draw(); requestAnimationFrame(loop); }
+      addEventListener('keydown',e=>{ keys[e.code]=true; if(['ArrowLeft','ArrowRight','Space'].includes(e.code))e.preventDefault(); if(state==='gameover'&&(e.code==='Enter'||e.code==='Space'))resetGame(); });
+      addEventListener('keyup',e=>keys[e.code]=false);
+
+      let pointerDown=false;
+      canvas.addEventListener('pointerdown',e=>{pointerDown=true;keys.Space=true;pointerMove(e);});
+      canvas.addEventListener('pointermove',pointerMove);
+      canvas.addEventListener('pointerup',()=>{pointerDown=false;keys.Space=false;});
+      canvas.addEventListener('pointercancel',()=>{pointerDown=false;keys.Space=false;});
+      function pointerMove(e){if(!pointerDown||state!=='playing')return;const r=canvas.getBoundingRect?canvas.getBoundingRect():canvas.getBoundingClientRect();player.x=(e.clientX-r.left)*(W/r.width);}
+
+      loop();
+    })();
+  </script>
+</body>
+</html>
